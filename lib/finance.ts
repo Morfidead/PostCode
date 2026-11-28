@@ -1,5 +1,3 @@
-export const SUBSCRIPTION_PRICE_KOPECKS = 2_900;
-
 export interface BenefitUsage {
   shipments: number;
   parcels: number;
@@ -36,9 +34,89 @@ export interface BusinessMetrics {
   conversionRate: number;
 }
 
+export interface RecurringSubscription {
+  priceKopecks: bigint;
+  billingPeriod: "MONTH" | "YEAR";
+  demoOnly: boolean;
+}
+
+export interface RevenueForecastPoint {
+  month: number;
+  revenueKopecks: bigint;
+}
+
+export function calculateMonthlyRecurringKopecks(
+  subscriptions: RecurringSubscription[],
+): bigint {
+  return subscriptions.reduce((total, subscription) => {
+    if (subscription.demoOnly || subscription.priceKopecks < 0n) return total;
+    const monthlyAmount = subscription.billingPeriod === "YEAR"
+      ? (subscription.priceKopecks + 6n) / 12n
+      : subscription.priceKopecks;
+    return total + monthlyAmount;
+  }, 0n);
+}
+
+export function calculateConversionRate(converted: number, denominator: number): number | null {
+  if (!Number.isSafeInteger(converted) || !Number.isSafeInteger(denominator) || denominator <= 0) {
+    return null;
+  }
+  return Math.min(1, Math.max(0, converted / denominator));
+}
+
+export function calculateArpuKopecks(
+  monthlyRecurringKopecks: bigint,
+  payingAccounts: number,
+): bigint | null {
+  if (!Number.isSafeInteger(payingAccounts) || payingAccounts <= 0) return null;
+  return (monthlyRecurringKopecks + BigInt(Math.floor(payingAccounts / 2))) / BigInt(payingAccounts);
+}
+
+export function calculateChurnRate(
+  cancelledSubscriptions: number,
+  activeSubscriptionsAtPeriodStart: number,
+): number | null {
+  if (
+    !Number.isSafeInteger(cancelledSubscriptions) ||
+    !Number.isSafeInteger(activeSubscriptionsAtPeriodStart) ||
+    activeSubscriptionsAtPeriodStart <= 0
+  ) {
+    return null;
+  }
+  return Math.min(1, Math.max(0, cancelledSubscriptions / activeSubscriptionsAtPeriodStart));
+}
+
+export function buildRevenueForecast(
+  startingRevenueKopecks: bigint,
+  months: number,
+  monthlyGrowthBasisPoints: number,
+): RevenueForecastPoint[] {
+  if (
+    startingRevenueKopecks < 0n ||
+    !Number.isInteger(months) ||
+    months < 1 ||
+    months > 36 ||
+    !Number.isInteger(monthlyGrowthBasisPoints) ||
+    monthlyGrowthBasisPoints < -10_000 ||
+    monthlyGrowthBasisPoints > 10_000
+  ) {
+    throw new RangeError("Invalid revenue forecast assumptions.");
+  }
+
+  const basisPoints = BigInt(10_000 + monthlyGrowthBasisPoints);
+  const forecast: RevenueForecastPoint[] = [];
+  let revenue = startingRevenueKopecks;
+  for (let month = 1; month <= months; month += 1) {
+    revenue = (revenue * basisPoints + 5_000n) / 10_000n;
+    forecast.push({ month, revenueKopecks: revenue });
+  }
+  return forecast;
+}
+
 export function calculateSavings(
   usage: BenefitUsage,
   assumptions: ConditionalSavingsAssumptions = DEFAULT_CONDITIONAL_SAVINGS,
+  subscriptionCostKopecks: number,
 ): SavingsEstimate {
   const normalizeCount = (value: number) =>
     Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
@@ -55,17 +133,21 @@ export function calculateSavings(
 
   const averageSavingsPerAction =
     actionsUsed > 0 ? grossSavingsKopecks / actionsUsed : 0;
+  const safeSubscriptionCostKopecks =
+    Number.isSafeInteger(subscriptionCostKopecks) && subscriptionCostKopecks >= 0
+      ? subscriptionCostKopecks
+      : 0;
   const breakEvenActions =
     averageSavingsPerAction > 0
-      ? Math.ceil(SUBSCRIPTION_PRICE_KOPECKS / averageSavingsPerAction)
+      ? Math.ceil(safeSubscriptionCostKopecks / averageSavingsPerAction)
       : null;
 
-  const netMonthlyKopecks = grossSavingsKopecks - SUBSCRIPTION_PRICE_KOPECKS;
+  const netMonthlyKopecks = grossSavingsKopecks - safeSubscriptionCostKopecks;
 
   return {
     grossSavingsKopecks,
     confirmedSavingsKopecks: 0,
-    subscriptionCostKopecks: SUBSCRIPTION_PRICE_KOPECKS,
+    subscriptionCostKopecks: safeSubscriptionCostKopecks,
     netMonthlyKopecks,
     netAnnualKopecks: netMonthlyKopecks * 12,
     breakEvenActions,
@@ -76,14 +158,18 @@ export function calculateSavings(
 export function calculateBusinessMetrics(
   registeredUsers: number,
   payingUsers: number,
+  subscriptionPriceKopecks: number,
 ): BusinessMetrics {
   const safeRegisteredUsers = Math.max(0, Math.floor(registeredUsers));
   const safePayingUsers = Math.min(
     safeRegisteredUsers,
     Math.max(0, Math.floor(payingUsers)),
   );
-  const monthlyRevenueKopecks =
-    safePayingUsers * SUBSCRIPTION_PRICE_KOPECKS;
+  const safePriceKopecks =
+    Number.isSafeInteger(subscriptionPriceKopecks) && subscriptionPriceKopecks >= 0
+      ? subscriptionPriceKopecks
+      : 0;
+  const monthlyRevenueKopecks = safePayingUsers * safePriceKopecks;
 
   return {
     registeredUsers: safeRegisteredUsers,
@@ -99,9 +185,27 @@ export function calculateBusinessMetrics(
 }
 
 export function formatMoney(kopecks: number): string {
-  return new Intl.NumberFormat("ru-RU", {
-    style: "currency",
-    currency: "RUB",
-    maximumFractionDigits: 2,
-  }).format(kopecks / 100);
+  if (!Number.isSafeInteger(kopecks)) {
+    throw new RangeError("Money must be an integer number of safe kopecks.");
+  }
+  const amount = BigInt(kopecks);
+  const negative = amount < 0n;
+  const absolute = negative ? -amount : amount;
+  const rubles = absolute / 100n;
+  const remainingKopecks = String(absolute % 100n).padStart(2, "0");
+  const formattedRubles = new Intl.NumberFormat("ru-RU").format(rubles);
+  return `${negative ? "-" : ""}${formattedRubles},${remainingKopecks}\u00a0₽`;
+}
+
+export function formatMoneyString(kopecks: string): string {
+  if (!/^-?\d+$/.test(kopecks)) {
+    throw new TypeError("Money string must contain integer kopecks.");
+  }
+  const amount = BigInt(kopecks);
+  const negative = amount < 0n;
+  const absolute = negative ? -amount : amount;
+  const rubles = absolute / 100n;
+  const remainingKopecks = String(absolute % 100n).padStart(2, "0");
+  const formattedRubles = new Intl.NumberFormat("ru-RU").format(rubles);
+  return `${negative ? "-" : ""}${formattedRubles},${remainingKopecks}\u00a0₽`;
 }

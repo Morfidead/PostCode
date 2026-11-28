@@ -1,0 +1,3 @@
+ALTER TABLE "users"
+ADD COLUMN "firstName" VARCHAR(80),
+ADD COLUMN "lastName" VARCHAR(80);

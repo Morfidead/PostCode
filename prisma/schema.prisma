@@ -1,0 +1,561 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum TariffScope {
+  PERSONAL
+  COMPANY
+}
+
+enum BillingPeriod {
+  MONTH
+  YEAR
+}
+
+enum SubscriptionStatus {
+  PENDING
+  ACTIVE
+  PAUSED
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum DemoPaymentScenario {
+  SUCCESS
+  FAILURE
+}
+
+enum BonusCategory {
+  SHIPMENT_DISCOUNT
+  SERVICE_DISCOUNT
+  PRIORITY_SERVICE
+  ADDITIONAL_SERVICE
+  ADDITIONAL_STORAGE
+  PARTNER_OFFER
+  SUBSCRIBER_FEATURE
+}
+
+enum BonusValueType {
+  NONE
+  AMOUNT_KOPECKS
+  PERCENTAGE_BPS
+}
+
+enum BonusScope {
+  PERSONAL
+  COMPANY
+  BOTH
+}
+
+enum BonusActivationStatus {
+  ACTIVE
+  REDEEMED
+  EXPIRED
+  REVOKED
+}
+
+enum CompanyStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum CompanyRole {
+  COMPANY_ADMIN
+  COMPANY_EMPLOYEE
+}
+
+enum CompanyEmployeeStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  REMOVED
+}
+
+enum CompanyLimitMetric {
+  SHIPMENTS
+  PARCELS
+  ADDITIONAL_SERVICES
+  EMPLOYEES
+}
+
+enum LimitPolicy {
+  HARD
+  WARN
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  OVERDUE
+  PAID_DEMO
+  CANCELLED
+}
+
+enum ShipmentType {
+  SHIPMENT
+  PARCEL
+  ADDITIONAL_SERVICE
+}
+
+enum LeadStatus {
+  NEW
+  IN_PROGRESS
+  CONTACTED
+  CLOSED
+}
+
+enum ConsentPurpose {
+  ACCOUNT
+  LEAD_CONTACT
+  ANALYTICS
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique @db.VarChar(320)
+  fullName     String     @db.VarChar(160)
+  firstName    String?    @db.VarChar(80)
+  lastName     String?    @db.VarChar(80)
+  phone        String?    @db.VarChar(32)
+  passwordHash String     @db.VarChar(255)
+  role         UserRole   @default(USER)
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime   @updatedAt @db.Timestamptz(6)
+  deletedAt    DateTime?  @db.Timestamptz(6)
+
+  sessions           Session[]
+  subscriptions      Subscription[]
+  payments           Payment[]
+  bonusActivations   BonusActivation[]
+  companyMemberships CompanyEmployee[]
+  createdCompanies   Company[]         @relation("CompanyCreator")
+  sentInvitations    CompanyEmployee[] @relation("EmployeeInviter")
+  analyticsEvents    AnalyticsEvent[]
+  consents           Consent[]         @relation("UserConsents")
+
+  @@index([status, createdAt])
+  @@map("users")
+}
+
+model Session {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.VarChar(128)
+  expiresAt DateTime  @db.Timestamptz(6)
+  revokedAt DateTime? @db.Timestamptz(6)
+  userAgent String?   @db.VarChar(512)
+  createdAt DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(6)
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analyticsEvents AnalyticsEvent[]
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt, revokedAt])
+  @@map("sessions")
+}
+
+model Tariff {
+  id            String        @id @default(uuid()) @db.Uuid
+  code          String        @db.VarChar(80)
+  version       Int           @default(1)
+  name          String        @db.VarChar(160)
+  description   String        @db.Text
+  scope         TariffScope
+  priceKopecks  BigInt?
+  currency      String        @default("RUB") @db.Char(3)
+  billingPeriod BillingPeriod @default(MONTH)
+  active        Boolean       @default(false)
+  demoOnly      Boolean       @default(true)
+  startsAt      DateTime?     @db.Timestamptz(6)
+  endsAt        DateTime?     @db.Timestamptz(6)
+  createdAt     DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime      @updatedAt @db.Timestamptz(6)
+
+  subscriptions        Subscription[]
+  companySubscriptions CompanySubscription[]
+  limits               TariffLimit[]
+
+  @@unique([code, version])
+  @@index([scope, active, startsAt, endsAt])
+  @@map("tariffs")
+}
+
+model Subscription {
+  id                 String             @id @default(uuid()) @db.Uuid
+  userId             String             @db.Uuid
+  tariffId           String             @db.Uuid
+  status             SubscriptionStatus @default(PENDING)
+  billingPeriod      BillingPeriod      @default(MONTH)
+  priceKopecks       BigInt
+  currency           String             @default("RUB") @db.Char(3)
+  startedAt          DateTime?          @db.Timestamptz(6)
+  currentPeriodStart DateTime?          @db.Timestamptz(6)
+  currentPeriodEnd   DateTime?          @db.Timestamptz(6)
+  cancelledAt        DateTime?          @db.Timestamptz(6)
+  demoOnly           Boolean            @default(true)
+  createdAt          DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @db.Timestamptz(6)
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  tariff           Tariff            @relation(fields: [tariffId], references: [id], onDelete: Restrict)
+  payments         Payment[]
+  bonusActivations BonusActivation[]
+
+  @@index([userId, status])
+  @@index([status, currentPeriodEnd])
+  @@map("subscriptions")
+}
+
+model Payment {
+  id                    String               @id @default(uuid()) @db.Uuid
+  userId                String?              @db.Uuid
+  companyId             String?              @db.Uuid
+  subscriptionId        String?              @db.Uuid
+  companySubscriptionId String?              @db.Uuid
+  invoiceId             String?              @db.Uuid
+  amountKopecks         BigInt
+  currency              String               @default("RUB") @db.Char(3)
+  status                PaymentStatus        @default(PENDING)
+  demoScenario          DemoPaymentScenario?
+  demoOnly              Boolean              @default(true)
+  idempotencyKey        String               @unique @db.VarChar(160)
+  completedAt           DateTime?            @db.Timestamptz(6)
+  createdAt             DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime             @updatedAt @db.Timestamptz(6)
+
+  user                User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  company             Company?             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  subscription        Subscription?        @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  companySubscription CompanySubscription? @relation(fields: [companySubscriptionId, companyId], references: [id, companyId], onDelete: Restrict)
+  invoice             Invoice?             @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([userId, createdAt])
+  @@index([companyId, createdAt])
+  @@index([status, createdAt])
+  @@index([status, demoOnly, completedAt])
+  @@map("payments")
+}
+
+model Bonus {
+  id               String         @id @default(uuid()) @db.Uuid
+  code             String         @unique @db.VarChar(80)
+  title            String         @db.VarChar(160)
+  description      String         @db.Text
+  category         BonusCategory
+  scope            BonusScope     @default(BOTH)
+  valueType        BonusValueType @default(NONE)
+  valueKopecks     BigInt?
+  valueBasisPoints Int?
+  terms            String         @db.Text
+  active           Boolean        @default(false)
+  demoOnly         Boolean        @default(true)
+  startsAt         DateTime?      @db.Timestamptz(6)
+  endsAt           DateTime?      @db.Timestamptz(6)
+  createdAt        DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime       @updatedAt @db.Timestamptz(6)
+
+  activations BonusActivation[]
+
+  @@index([category, active, startsAt, endsAt])
+  @@map("bonuses")
+}
+
+model BonusActivation {
+  id                String                @id @default(uuid()) @db.Uuid
+  bonusId           String                @db.Uuid
+  userId            String                @db.Uuid
+  companyId         String?               @db.Uuid
+  companyEmployeeId String?               @db.Uuid
+  subscriptionId    String?               @db.Uuid
+  status            BonusActivationStatus @default(ACTIVE)
+  activatedAt       DateTime              @default(now()) @db.Timestamptz(6)
+  expiresAt         DateTime?             @db.Timestamptz(6)
+  createdAt         DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime              @updatedAt @db.Timestamptz(6)
+
+  bonus           Bonus            @relation(fields: [bonusId], references: [id], onDelete: Restrict)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  company         Company?         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  companyEmployee CompanyEmployee? @relation(fields: [companyEmployeeId, companyId], references: [id, companyId], onDelete: Restrict)
+  subscription    Subscription?    @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([userId, status, expiresAt])
+  @@index([companyId, status, expiresAt])
+  @@map("bonus_activations")
+}
+
+model Company {
+  id              String        @id @default(uuid()) @db.Uuid
+  legalName       String        @db.VarChar(240)
+  inn             String?       @unique @db.VarChar(12)
+  kpp             String?       @db.VarChar(9)
+  legalAddress    String?       @db.VarChar(500)
+  contactEmail    String?       @db.VarChar(320)
+  contactPhone    String?       @db.VarChar(32)
+  status          CompanyStatus @default(ACTIVE)
+  createdByUserId String        @db.Uuid
+  createdAt       DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(6)
+
+  createdBy        User                  @relation("CompanyCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  employees        CompanyEmployee[]
+  subscriptions    CompanySubscription[]
+  payments         Payment[]
+  bonusActivations BonusActivation[]
+  invoices         Invoice[]
+  shipments        Shipment[]
+  analyticsEvents  AnalyticsEvent[]
+
+  @@index([status, legalName])
+  @@map("companies")
+}
+
+model CompanyEmployee {
+  id                  String                @id @default(uuid()) @db.Uuid
+  companyId           String                @db.Uuid
+  userId              String?               @db.Uuid
+  email               String                @db.VarChar(320)
+  role                CompanyRole           @default(COMPANY_EMPLOYEE)
+  status              CompanyEmployeeStatus @default(INVITED)
+  invitationTokenHash String?               @unique @db.VarChar(64)
+  invitationExpiresAt DateTime?             @db.Timestamptz(6)
+  invitedByUserId     String?               @db.Uuid
+  joinedAt            DateTime?             @db.Timestamptz(6)
+  createdAt           DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime              @updatedAt @db.Timestamptz(6)
+
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user             User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  invitedBy        User?             @relation("EmployeeInviter", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+  bonusActivations BonusActivation[]
+  shipments        Shipment[]
+
+  @@unique([companyId, email])
+  @@unique([companyId, userId])
+  @@unique([id, companyId])
+  @@unique([id, companyId, userId])
+  @@index([companyId, status, role])
+  @@index([userId, status])
+  @@index([invitationExpiresAt])
+  @@map("company_employees")
+}
+
+model CompanySubscription {
+  id                 String             @id @default(uuid()) @db.Uuid
+  companyId          String             @db.Uuid
+  tariffId           String             @db.Uuid
+  status             SubscriptionStatus @default(PENDING)
+  billingPeriod      BillingPeriod      @default(MONTH)
+  priceKopecks       BigInt?
+  currency           String             @default("RUB") @db.Char(3)
+  seatCount          Int?
+  startedAt          DateTime?          @db.Timestamptz(6)
+  currentPeriodStart DateTime?          @db.Timestamptz(6)
+  currentPeriodEnd   DateTime?          @db.Timestamptz(6)
+  cancelledAt        DateTime?          @db.Timestamptz(6)
+  demoOnly           Boolean            @default(true)
+  createdAt          DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @db.Timestamptz(6)
+
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  tariff    Tariff         @relation(fields: [tariffId], references: [id], onDelete: Restrict)
+  limits    CompanyLimit[]
+  invoices  Invoice[]
+  shipments Shipment[]
+  payments  Payment[]
+
+  @@unique([id, companyId])
+  @@index([companyId, status])
+  @@index([status, currentPeriodEnd])
+  @@map("company_subscriptions")
+}
+
+model CompanyLimit {
+  id                    String             @id @default(uuid()) @db.Uuid
+  companyId             String             @db.Uuid
+  companySubscriptionId String             @db.Uuid
+  metric                CompanyLimitMetric
+  policy                LimitPolicy        @default(HARD)
+  maxUnits              BigInt?
+  usedUnits             BigInt             @default(0)
+  periodStart           DateTime           @db.Timestamptz(6)
+  periodEnd             DateTime           @db.Timestamptz(6)
+  createdAt             DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime           @updatedAt @db.Timestamptz(6)
+
+  companySubscription CompanySubscription @relation(fields: [companySubscriptionId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([companySubscriptionId, metric, periodStart])
+  @@index([companyId, periodStart, periodEnd])
+  @@map("company_limits")
+}
+
+model TariffLimit {
+  id        String             @id @default(uuid()) @db.Uuid
+  tariffId  String             @db.Uuid
+  metric    CompanyLimitMetric
+  policy    LimitPolicy        @default(HARD)
+  maxUnits  BigInt?
+  createdAt DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime           @updatedAt @db.Timestamptz(6)
+
+  tariff Tariff @relation(fields: [tariffId], references: [id], onDelete: Restrict)
+
+  @@unique([tariffId, metric])
+  @@index([tariffId])
+  @@map("tariff_limits")
+}
+
+model Invoice {
+  id                    String        @id @default(uuid()) @db.Uuid
+  number                String        @unique @db.VarChar(80)
+  companyId             String        @db.Uuid
+  companySubscriptionId String        @db.Uuid
+  status                InvoiceStatus @default(DRAFT)
+  amountKopecks         BigInt?
+  currency              String        @default("RUB") @db.Char(3)
+  description           String        @db.Text
+  periodStart           DateTime      @db.Timestamptz(6)
+  periodEnd             DateTime      @db.Timestamptz(6)
+  issuedAt              DateTime?     @db.Timestamptz(6)
+  dueAt                 DateTime?     @db.Timestamptz(6)
+  demoOnly              Boolean       @default(true)
+  createdAt             DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime      @updatedAt @db.Timestamptz(6)
+
+  company             Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  companySubscription CompanySubscription @relation(fields: [companySubscriptionId, companyId], references: [id, companyId], onDelete: Restrict)
+  payments            Payment[]
+  lines               InvoiceLine[]
+
+  @@unique([companySubscriptionId, periodStart])
+  @@index([companyId, periodStart])
+  @@index([companyId, status, createdAt])
+  @@map("invoices")
+}
+
+model InvoiceLine {
+  id               String   @id @default(uuid()) @db.Uuid
+  invoiceId        String   @db.Uuid
+  description      String   @db.VarChar(500)
+  quantity         BigInt   @default(1)
+  unitPriceKopecks BigInt
+  amountKopecks    BigInt
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId])
+  @@map("invoice_lines")
+}
+
+model Shipment {
+  id                    String       @id @default(uuid()) @db.Uuid
+  companyId             String       @db.Uuid
+  companySubscriptionId String       @db.Uuid
+  companyEmployeeId     String       @db.Uuid
+  type                  ShipmentType
+  units                 BigInt       @default(1)
+  idempotencyKey        String       @db.VarChar(160)
+  occurredAt            DateTime     @default(now()) @db.Timestamptz(6)
+  createdAt             DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime     @updatedAt @db.Timestamptz(6)
+
+  company             Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  companySubscription CompanySubscription @relation(fields: [companySubscriptionId, companyId], references: [id, companyId], onDelete: Restrict)
+  companyEmployee     CompanyEmployee     @relation(fields: [companyEmployeeId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([companyId, idempotencyKey])
+  @@index([companyId, occurredAt])
+  @@index([companySubscriptionId, type, occurredAt])
+  @@index([companyEmployeeId, occurredAt])
+  @@map("shipments")
+}
+
+model Lead {
+  id             String     @id @default(uuid()) @db.Uuid
+  name           String     @db.VarChar(160)
+  contact        String     @db.VarChar(320)
+  source         String     @default("web") @db.VarChar(80)
+  tariffInterest String?    @db.VarChar(160)
+  frequency      Int?
+  status         LeadStatus @default(NEW)
+  consentVersion String     @db.VarChar(80)
+  consentedAt    DateTime   @db.Timestamptz(6)
+  createdAt      DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime   @updatedAt @db.Timestamptz(6)
+
+  consents Consent[]
+
+  @@index([status, createdAt])
+  @@map("leads")
+}
+
+model AnalyticsEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  eventType  String   @db.VarChar(100)
+  userId     String?  @db.Uuid
+  companyId  String?  @db.Uuid
+  sessionId  String?  @db.Uuid
+  properties Json     @default("{}") @db.JsonB
+  occurredAt DateTime @default(now()) @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(6)
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([eventType, occurredAt])
+  @@index([userId, occurredAt])
+  @@index([occurredAt, userId])
+  @@index([companyId, occurredAt])
+  @@map("analytics_events")
+}
+
+model Consent {
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String?        @db.Uuid
+  leadId        String?        @db.Uuid
+  purpose       ConsentPurpose
+  policyVersion String         @db.VarChar(80)
+  policyHash    String?        @db.VarChar(128)
+  acceptedAt    DateTime       @default(now()) @db.Timestamptz(6)
+  withdrawnAt   DateTime?      @db.Timestamptz(6)
+  source        String         @db.VarChar(80)
+  createdAt     DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @db.Timestamptz(6)
+
+  user User? @relation("UserConsents", fields: [userId], references: [id], onDelete: Restrict)
+  lead Lead? @relation(fields: [leadId], references: [id], onDelete: Restrict)
+
+  @@index([userId, purpose, acceptedAt])
+  @@index([leadId, purpose, acceptedAt])
+  @@map("consents")
+}

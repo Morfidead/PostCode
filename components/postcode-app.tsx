@@ -1,17 +1,19 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { PersonalAccountPanel } from "./personal-account-panel";
+import { CorporateAccountPanel } from "./corporate-account-panel";
 import {
   calculateBusinessMetrics,
   calculateSavings,
   DEFAULT_CONDITIONAL_SAVINGS,
   formatMoney,
-  SUBSCRIPTION_PRICE_KOPECKS,
+  formatMoneyString,
   type BenefitUsage,
   type ConditionalSavingsAssumptions,
 } from "@/lib/finance";
 
-const DEMO_USERS = calculateBusinessMetrics(12_480, 3_820);
+const DEMO_USERS = calculateBusinessMetrics(12_480, 3_820, 0);
 const NAV_ITEMS = [
   { href: "#advantages", label: "Преимущества" },
   { href: "#partners", label: "Партнёры" },
@@ -26,6 +28,17 @@ const INITIAL_USAGE: BenefitUsage = {
   parcels: 0,
   additionalServices: 0,
 };
+
+function recordAnalyticsEvent(eventType: "SITE_VISIT" | "TARIFF_VIEW", page: "/" | "/premium") {
+  void fetch("/api/analytics/events", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ eventType, properties: { page } }),
+    keepalive: true,
+  }).catch((error: unknown) => {
+    console.error("Analytics request failed", error instanceof Error ? error.name : "UnknownError");
+  });
+}
 
 function Button({
   children,
@@ -54,32 +67,59 @@ function Money({ amount }: { amount: number }) {
   return <>{formatMoney(amount)}</>;
 }
 
+function safeKopecksForCalculation(value: string | null): number {
+  if (value === null || !/^\d+$/.test(value)) return 0;
+  const amount = BigInt(value);
+  return amount <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(amount) : 0;
+}
+
 export default function PostcodeApp() {
   const [usage, setUsage] = useState(INITIAL_USAGE);
   const [assumptions, setAssumptions] = useState(DEFAULT_CONDITIONAL_SAVINGS);
   const [employees, setEmployees] = useState(12);
-  const [subscription, setSubscription] = useState<"inactive" | "active" | "paused">("inactive");
-  const [notice, setNotice] = useState("");
+  const [subscriptionStatus, setSubscriptionStatus] = useState<"inactive" | "pending" | "active" | "paused">("inactive");
+  const [tariffPriceKopecks, setTariffPriceKopecks] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [leadBusy, setLeadBusy] = useState(false);
+  const [leadError, setLeadError] = useState("");
+  const [leadNotice, setLeadNotice] = useState("");
+  useEffect(() => {
+    recordAnalyticsEvent("SITE_VISIT", "/premium");
+    const accountSection = document.getElementById("account");
+    if (!accountSection) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        recordAnalyticsEvent("TARIFF_VIEW", "/premium");
+        observer.disconnect();
+      }
+    }, { threshold: 0.25 });
+    observer.observe(accountSection);
+    return () => observer.disconnect();
+  }, []);
+  const subscriptionPriceKopecks = safeKopecksForCalculation(tariffPriceKopecks);
+  const tariffPriceLabel = tariffPriceKopecks === null
+    ? "Тариф уточняется"
+    : formatMoneyString(tariffPriceKopecks);
   const estimate = useMemo(
-    () => calculateSavings(usage, assumptions),
-    [usage, assumptions],
+    () => calculateSavings(usage, assumptions, subscriptionPriceKopecks),
+    [usage, assumptions, subscriptionPriceKopecks],
   );
   const teamUsage = useMemo(
     () => calculateSavings({
       shipments: usage.shipments * employees,
       parcels: usage.parcels * employees,
       additionalServices: usage.additionalServices * employees,
-    }, assumptions),
-    [employees, usage, assumptions],
+    }, assumptions, subscriptionPriceKopecks),
+    [employees, usage, assumptions, subscriptionPriceKopecks],
   );
   const metrics = calculateBusinessMetrics(
-    DEMO_USERS.registeredUsers + (subscription === "inactive" ? 0 : 1),
-    DEMO_USERS.payingUsers + (subscription === "active" ? 1 : 0),
+    DEMO_USERS.registeredUsers + (subscriptionStatus === "inactive" ? 0 : 1),
+    DEMO_USERS.payingUsers + (subscriptionStatus === "active" ? 1 : 0),
+    subscriptionPriceKopecks,
   );
   const projections = [1_000, 10_000, 100_000].map((users) => ({
     users,
-    ...calculateBusinessMetrics(users, Math.round(users * DEMO_USERS.conversionRate)),
+    ...calculateBusinessMetrics(users, Math.round(users * DEMO_USERS.conversionRate), subscriptionPriceKopecks),
   }));
   const maxRevenue = Math.max(...projections.map((item) => item.monthlyRevenueKopecks));
 
@@ -99,9 +139,50 @@ export default function PostcodeApp() {
     }));
   }
 
-  function changeSubscription(next: "inactive" | "active" | "paused", message: string) {
-    setSubscription(next);
-    setNotice(message);
+  async function submitBusinessLead(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setLeadBusy(true);
+    setLeadError("");
+    setLeadNotice("");
+    const formData = new FormData(event.currentTarget);
+    try {
+      const response = await fetch("/api/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          name: String(formData.get("name") ?? ""),
+          contact: String(formData.get("contact") ?? ""),
+          source: "company-page",
+          tariffInterest: "Корпоративные условия",
+          frequency: employees * usage.shipments,
+          consentAccepted: formData.get("consentAccepted") === "on",
+        }),
+      });
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error("Сервер вернул некорректный ответ.");
+      }
+      if (!response.ok) {
+        const errorBody = typeof payload === "object" && payload !== null && "error" in payload
+          ? payload.error
+          : null;
+        const message = typeof errorBody === "object" && errorBody !== null && "message" in errorBody
+          && typeof errorBody.message === "string"
+          ? errorBody.message
+          : "Не удалось отправить заявку.";
+        throw new Error(message);
+      }
+      form.reset();
+      setLeadNotice("Заявка отправлена. С вами свяжутся по указанному контакту.");
+    } catch (requestError) {
+      setLeadError(requestError instanceof Error ? requestError.message : "Не удалось отправить заявку.");
+    } finally {
+      setLeadBusy(false);
+    }
   }
 
   return (
@@ -141,13 +222,13 @@ export default function PostcodeApp() {
               <span className="eyebrow"><i /> Одна подписка — больше возможностей</span>
               <h1>Всё важное<br /><em>рядом с Почтой.</em></h1>
               <p>Почтовые услуги, цифровые сервисы и предложения партнёров в одной подписке — с понятными условиями каждой возможности.</p>
-              <div className="hero-actions"><Button href="#account">Подключить за <Money amount={SUBSCRIPTION_PRICE_KOPECKS} /> <span>↗</span></Button><a className="plain-link" href="#calculator">Посчитать выгоду ↓</a></div>
+              <div className="hero-actions"><Button href="#account">{tariffPriceKopecks === null ? "Посмотреть тарифы" : <>Подключить за {tariffPriceLabel} <span>↗</span></>}</Button><a className="plain-link" href="#calculator">Посчитать выгоду ↓</a></div>
               <small className="hero-reassurance">◈ Без обязательств. Отмена в любой момент.</small>
             </div>
             <div className="hero-art" aria-label="Демонстрационная карточка подписки">
               <div className="art-sun" /><div className="art-orbit" />
               <div className="stamp">ПОЧТА<br />РОССИИ</div>
-              <div className="premium-card"><span>ПОЧТА ПРЕМИУМ</span><div className="card-spark">✳</div><h2>Почта и сервисы.<br />В одной подписке.</h2><div className="card-rule" /><div className="price-row"><small>демо-цена в месяц</small><b><Money amount={SUBSCRIPTION_PRICE_KOPECKS} /></b></div></div>
+              <div className="premium-card"><span>ПОЧТА ПРЕМИУМ</span><div className="card-spark">✳</div><h2>Почта и сервисы.<br />В одной подписке.</h2><div className="card-rule" /><div className="price-row"><small>цена тарифа</small><b>{tariffPriceLabel}</b></div></div>
               <div className="float-card"><span className="float-check">✓</span><span><b>Экономия рядом</b><small>каждый день</small></span></div>
               <span className="art-star">✳</span>
             </div>
@@ -228,28 +309,10 @@ export default function PostcodeApp() {
           <div className="container">
             <Heading label="Всё под контролем" title="Ваш личный кабинет" copy="Управляйте подпиской и смотрите историю преимуществ в одном месте." />
             <div className="account-grid">
-              <article className="account-card">
-                <div className="profile"><div className="avatar">АК</div><div><small>ДЕМО-ПРОФИЛЬ</small><h3>Анна Кузнецова</h3><span>anna.k@example.ru</span></div></div>
-                <hr />
-                <div className="plan-row"><span className="plan-icon">✳</span><span><b>Почта Премиум</b><small><Money amount={SUBSCRIPTION_PRICE_KOPECKS} /> / месяц</small></span><span className={`status status-${subscription}`}><i />{subscription === "active" ? "Активна" : subscription === "paused" ? "Пауза" : "Не подключена"}</span></div>
-                <div className="account-estimate"><span>Условный результат за месяц</span><b className={estimate.netMonthlyKopecks >= 0 ? "positive" : "negative"}><Money amount={estimate.netMonthlyKopecks} /></b><small>по введённым вами ставкам · не фактическая экономия</small></div>
-                <div className="available-benefits">
-                  <h4>{subscription === "active" ? "Предложения подписки" : "Возможности после подключения"}</h4>
-                  <p><b>Почта:</b> онлайн-оформление, приоритетная сдача и предложения на услуги — по опубликованным условиям.</p>
-                  <p><b>Цифровые сервисы:</b> Яндекс Плюс и Литрес упомянуты в справке; доступность в подписке не подтверждена.</p>
-                  <p><b>Комфорт и бонусы:</b> электронная запись, сервисы отделений и купоны — при наличии и на условиях предложения.</p>
-                </div>
-                {notice && <p className="account-notice" role="status">{notice}</p>}
-                {subscription === "inactive" ? <Button onClick={() => changeSubscription("active", "Подписка подключена в деморежиме — списания не было.")}>Подключить подписку <span>↗</span></Button> : <div className="manage-buttons">{subscription === "active" ? <Button secondary onClick={() => changeSubscription("paused", "Подписка приостановлена. Платежи не выполняются.")}>Ⅱ &nbsp;Приостановить</Button> : <Button onClick={() => changeSubscription("active", "Подписка возобновлена в деморежиме.")}>Возобновить <span>↗</span></Button>}<button className="cancel" onClick={() => changeSubscription("inactive", "Подписка отменена. Её можно подключить снова.")}>Отменить</button></div>}
-                <small className="payment-note">◈ Безопасный деморежим — реальные платежи не подключены.</small>
-              </article>
-              <article className="account-card history-card"><div className="history-heading">              <div><small>ВАША АКТИВНОСТЬ</small><h3>История преимуществ</h3></div><span>Демо-история</span></div>
-                <div className="history-list">
-                  <div><i className="history-icon blue">↗</i><span><b>Онлайн-оформление отправления</b><small>Демо-событие · условия сдачи зависят от услуги</small></span><strong>Условие</strong></div>
-                  <div><i className="history-icon sand">▣</i><span><b>Электронная запись</b><small>Демо-событие · доступность зависит от отделения</small></span><strong>Сервис</strong></div>
-                  <div><i className="history-icon coral">✳</i><span><b>Партнёрское предложение</b><small>Демо-событие · условия уточняются</small></span><strong>Купон</strong></div>
-                </div><small className="history-disclaimer">История демонстрационная; суммы скидок не указаны, поскольку тарифы не подтверждены.</small>
-              </article>
+              <PersonalAccountPanel
+                onPriceChange={setTariffPriceKopecks}
+                onSubscriptionStatusChange={setSubscriptionStatus}
+              />
             </div>
           </div>
         </section>
@@ -284,19 +347,35 @@ export default function PostcodeApp() {
               </div>
               <div className="team-savings"><span>Условная экономия до тарифа</span><b><Money amount={teamUsage.grossSavingsKopecks} /> <small>/ месяц</small></b><small>Рассчитано только по вашим суммам сценария.</small></div>
               <div className="business-total">Чистая выгода <b>не рассчитывается без B2B-цены</b></div>
+              <hr />
+              <h3>Запросить корпоративные условия</h3>
+              <p>Это заявка для обратной связи, а не подключение тарифа. Условия и цены не подтверждены.</p>
+              <form className="business-lead-form" onSubmit={submitBusinessLead}>
+                <label>Имя<input name="name" autoComplete="name" required maxLength={160} /></label>
+                <label>Email или телефон<input name="contact" autoComplete="email" required maxLength={320} /></label>
+                <label className="auth-consent"><input name="consentAccepted" type="checkbox" required />Согласен(на) на связь по заявке и обработку данных для этой цели.</label>
+                <small>Заявка отправляется только при настроенной версии текста согласия.</small>
+                <button className="button" type="submit" disabled={leadBusy}>{leadBusy ? "Отправляем…" : "Отправить заявку"}</button>
+              </form>
+              {leadNotice && <p className="auth-message" role="status">{leadNotice}</p>}
+              {leadError && <p className="auth-error" role="alert">{leadError}</p>}
             </article>
+          </div>
+          <div className="container corporate-account-container">
+            <Heading label="Управление компанией" title="Корпоративный кабинет" copy="Сотрудники, тарифы, лимиты и счета доступны только участникам компании; административные операции — только её администраторам." />
+            <CorporateAccountPanel />
           </div>
         </section>
 
         <section className="section admin-section" id="dashboard"><div className="container">
-          <div className="admin-heading"><div><span className="eyebrow">Цифры за сценой</span><h2>Панель администратора</h2><p>Демонстрационные метрики проекта и сценарии роста.</p></div><span className="demo-label"><i /> ДЕМО-ДАННЫЕ</span></div>
+          <div className="admin-heading"><div><span className="eyebrow">Цифры за сценой</span><h2>Панель администратора</h2><p>Демонстрационные метрики проекта и сценарии роста.</p><a className="plain-link" href="/admin">Открыть реальные данные администратора ↗</a></div><span className="demo-label"><i /> ДЕМО-ДАННЫЕ</span></div>
           <div className="metrics-grid">
             <article><small>Зарегистрированные</small><b>{metrics.registeredUsers.toLocaleString("ru-RU")}</b><span>пользователей</span></article>
             <article><small>Платящие подписчики</small><b>{metrics.payingUsers.toLocaleString("ru-RU")}</b><span>из зарегистрированных</span></article>
-            <article><small>Выручка за месяц</small><b>{(metrics.monthlyRevenueKopecks / 100).toLocaleString("ru-RU")} ₽</b><span>при демо-цене <Money amount={SUBSCRIPTION_PRICE_KOPECKS} /></span></article>
+            <article><small>Выручка за месяц</small><b>{(metrics.monthlyRevenueKopecks / 100).toLocaleString("ru-RU")} ₽</b><span>при тарифе {tariffPriceLabel}</span></article>
             <article><small>Доход на регистрацию</small><b><Money amount={metrics.revenuePerRegisteredUserKopecks} /></b><span>средний доход / пользователь</span></article>
           </div>
-          <div className="forecast"><div className="forecast-head"><div><small>СЦЕНАРИИ РОСТА</small><h3>Как может расти выручка</h3></div><span>Демо-цена <Money amount={SUBSCRIPTION_PRICE_KOPECKS} /> / месяц</span></div>
+          <div className="forecast"><div className="forecast-head"><div><small>СЦЕНАРИИ РОСТА</small><h3>Как может расти выручка</h3></div><span>Тариф {tariffPriceLabel}</span></div>
             <div className="chart" role="img" aria-label="Прогноз выручки по трём сценариям">
               {projections.map((projection) => <div className="chart-column" key={projection.users}><div className="bar-area"><div className="bar" style={{ height: `${Math.max(8, projection.monthlyRevenueKopecks / maxRevenue * 100)}%` }}><span>{(projection.monthlyRevenueKopecks / 100).toLocaleString("ru-RU")} ₽</span></div></div><b>{projection.users.toLocaleString("ru-RU")}</b><small>пользователей</small><span>{projection.payingUsers.toLocaleString("ru-RU")} платящих</span></div>)}
             </div>
@@ -306,12 +385,12 @@ export default function PostcodeApp() {
 
         <section className="section faq-section" id="faq"><div className="container faq-grid"><div><span className="eyebrow">Хороший вопрос</span><h2>Всё просто.<br />Вот почему.</h2><p>Проверьте категории предложений и ограничения до подключения.</p><a href="#partners">К предложениям партнёров ↗</a></div><div className="faq-list">
           <details open><summary>Что такое «Почта Премиум»?<b>+</b></summary><p>Концепция единой подписки на преимущества Почты России и предложения цифровых и других партнёрских сервисов. Фактический состав будет зависеть от опубликованных условий.</p></details>
-          <details><summary>Подписка стоит <Money amount={SUBSCRIPTION_PRICE_KOPECKS} />?<b>+</b></summary><p><Money amount={SUBSCRIPTION_PRICE_KOPECKS} /> в месяц — базовая демонстрационная цена этой версии продукта. Это не подтверждённая оферта Почты России; условия тарифа требуют согласования.</p></details>
+          <details><summary>Сколько стоит подписка?<b>+</b></summary><p>Стоимость определяется опубликованным активным тарифом ({tariffPriceLabel}); любые демонстрационные условия не являются офертой.</p></details>
           <details><summary>Партнёрские сервисы уже подключены?<b>+</b></summary><p>Яндекс Плюс и Литрес перечислены в предоставленной справке; фактическое включение в подписку и условия не подтверждены. Остальные перечисленные сервисы — возможные направления, не действующие соглашения.</p></details>
           <details><summary>Как считается экономия?<b>+</b></summary><p>Подтверждённые денежные ставки не указаны. Можно ввести собственные условные значения для сценария; результат не является тарифом, скидкой или обещанием экономии.</p></details>
           <details><summary>Можно ли отменить демо-подписку?<b>+</b></summary><p>Да. В личном кабинете можно подключить, приостановить, отменить и возобновить симулированную подписку. Реальные списания не выполняются.</p></details>
         </div></div></section>
-        <section className="closing"><div className="container closing-inner"><div><small>ПУСТЬ БУДЕТ ПРОЩЕ.</small><h2>Почта рядом.<br /><em>И выгода тоже.</em></h2></div><div><Button href="#account">Попробовать за <Money amount={SUBSCRIPTION_PRICE_KOPECKS} /> ↗</Button><small>Демо-подписка. Без реального списания.</small></div><span className="closing-mark">П</span></div></section>
+        <section className="closing"><div className="container closing-inner"><div><small>ПУСТЬ БУДЕТ ПРОЩЕ.</small><h2>Почта рядом.<br /><em>И выгода тоже.</em></h2></div><div><Button href="#account">{tariffPriceKopecks === null ? "Выбрать тариф" : `Попробовать за ${tariffPriceLabel}`}</Button><small>Demo-подписка. Без реального списания.</small></div><span className="closing-mark">П</span></div></section>
       </main>
       <footer className="footer"><div className="container"><a className="brand" href="#home"><span className="brand-mark">П</span><span>почта<strong>премиум</strong></span></a><p>Демонстрационный проект для хакатона. Не является официальным предложением Почты России.</p><a href="#home">Наверх ↑</a></div></footer>
     </>
