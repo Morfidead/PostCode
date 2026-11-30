@@ -1,5 +1,5 @@
 "use client";
-
+import type { ReactNode } from "react";
 import "./premium.css";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
