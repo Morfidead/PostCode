@@ -5,8 +5,8 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
-        source: "/",
-        destination: "/premium",
+        source: "/login",
+        destination: "/auth",
         permanent: false,
       },
     ];

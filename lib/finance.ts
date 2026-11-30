@@ -7,9 +7,9 @@ export interface BenefitUsage {
 export interface SavingsEstimate {
   grossSavingsKopecks: number;
   confirmedSavingsKopecks: number;
-  subscriptionCostKopecks: number;
-  netMonthlyKopecks: number;
-  netAnnualKopecks: number;
+  subscriptionCostKopecks: number | null;
+  netMonthlyKopecks: number | null;
+  netAnnualKopecks: number | null;
   breakEvenActions: number | null;
   actionsUsed: number;
 }
@@ -115,8 +115,8 @@ export function buildRevenueForecast(
 
 export function calculateSavings(
   usage: BenefitUsage,
+  subscriptionCostKopecks: number | null,
   assumptions: ConditionalSavingsAssumptions = DEFAULT_CONDITIONAL_SAVINGS,
-  subscriptionCostKopecks: number,
 ): SavingsEstimate {
   const normalizeCount = (value: number) =>
     Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
@@ -134,22 +134,24 @@ export function calculateSavings(
   const averageSavingsPerAction =
     actionsUsed > 0 ? grossSavingsKopecks / actionsUsed : 0;
   const safeSubscriptionCostKopecks =
-    Number.isSafeInteger(subscriptionCostKopecks) && subscriptionCostKopecks >= 0
+    subscriptionCostKopecks !== null && Number.isSafeInteger(subscriptionCostKopecks) && subscriptionCostKopecks >= 0
       ? subscriptionCostKopecks
-      : 0;
+      : null;
   const breakEvenActions =
-    averageSavingsPerAction > 0
+    averageSavingsPerAction > 0 && safeSubscriptionCostKopecks !== null
       ? Math.ceil(safeSubscriptionCostKopecks / averageSavingsPerAction)
       : null;
 
-  const netMonthlyKopecks = grossSavingsKopecks - safeSubscriptionCostKopecks;
+  const netMonthlyKopecks = safeSubscriptionCostKopecks === null
+    ? null
+    : grossSavingsKopecks - safeSubscriptionCostKopecks;
 
   return {
     grossSavingsKopecks,
     confirmedSavingsKopecks: 0,
     subscriptionCostKopecks: safeSubscriptionCostKopecks,
     netMonthlyKopecks,
-    netAnnualKopecks: netMonthlyKopecks * 12,
+    netAnnualKopecks: netMonthlyKopecks === null ? null : netMonthlyKopecks * 12,
     breakEvenActions,
     actionsUsed,
   };

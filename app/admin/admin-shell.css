@@ -1,0 +1,243 @@
+.postcode-dashboard {
+  --dashboard-ink: #2b2d34;
+  --dashboard-muted: #747884;
+  --dashboard-blue: #1928dc;
+  --dashboard-sand: #c5baa6;
+  --dashboard-cream: #fcf9f0;
+  --dashboard-border: #e9e6df;
+  --dashboard-sidebar-width: 250px;
+  display: flex;
+  min-height: 100dvh;
+  background: var(--dashboard-cream);
+  color: var(--dashboard-ink);
+}
+
+.dashboard-sidebar {
+  position: fixed;
+  z-index: 40;
+  inset: 0 auto 0 0;
+  display: flex;
+  width: var(--dashboard-sidebar-width);
+  flex-direction: column;
+  border-right: 1px solid var(--dashboard-border);
+  background: var(--dashboard-cream);
+}
+
+.dashboard-brand {
+  display: flex;
+  min-height: 72px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--dashboard-border);
+  color: var(--dashboard-ink);
+  text-decoration: none;
+}
+
+.dashboard-brand-mark {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--dashboard-blue);
+  color: white;
+  font-family: Georgia, serif;
+  font-size: 20px;
+}
+
+.dashboard-brand-name {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.dashboard-badge {
+  margin-left: auto;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: #e9e6df;
+  color: var(--dashboard-blue);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.dashboard-sidebar nav {
+  display: grid;
+  gap: 5px;
+  padding: 18px 12px;
+}
+
+.dashboard-nav-link {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  gap: 11px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: #555966;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.dashboard-nav-link:hover,
+.dashboard-nav-link--active {
+  background: #e9e6df;
+  color: var(--dashboard-blue);
+}
+
+.dashboard-nav-link--active {
+  font-weight: 650;
+}
+
+.dashboard-nav-icon {
+  display: inline-grid;
+  width: 20px;
+  place-items: center;
+  font-size: 16px;
+}
+
+.dashboard-sidebar-footer {
+  margin-top: auto;
+  padding: 14px 18px 18px;
+  border-top: 1px solid var(--dashboard-border);
+  color: var(--dashboard-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.dashboard-workspace {
+  display: flex;
+  min-width: 0;
+  min-height: 100dvh;
+  flex: 1;
+  flex-direction: column;
+  margin-left: var(--dashboard-sidebar-width);
+}
+
+.dashboard-header {
+  position: sticky;
+  z-index: 20;
+  top: 0;
+  display: flex;
+  min-height: 64px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--dashboard-border);
+  background: rgb(252 249 240 / 94%);
+  backdrop-filter: blur(12px);
+}
+
+.dashboard-header-start {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 13px;
+}
+
+.dashboard-header-title {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-separator {
+  width: 1px;
+  height: 22px;
+  background: var(--dashboard-border);
+}
+
+.dashboard-header-link {
+  color: var(--dashboard-blue);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.dashboard-header-link:hover {
+  text-decoration: underline;
+}
+
+.dashboard-button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.dashboard-button--quiet {
+  background: transparent;
+  color: var(--dashboard-ink);
+}
+
+.dashboard-button--quiet:hover {
+  background: #e9e6df;
+}
+
+.dashboard-button--primary {
+  background: var(--dashboard-blue);
+  color: white;
+}
+
+.dashboard-menu-toggle {
+  display: none;
+  width: 38px;
+  border-color: var(--dashboard-border);
+}
+
+.dashboard-page-container {
+  min-width: 0;
+  flex: 1;
+}
+
+.dashboard-backdrop {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .dashboard-sidebar {
+    transform: translateX(-100%);
+    transition: transform 180ms ease;
+  }
+
+  .dashboard-sidebar--open {
+    transform: translateX(0);
+  }
+
+  .dashboard-workspace {
+    margin-left: 0;
+  }
+
+  .dashboard-menu-toggle {
+    display: inline-flex;
+  }
+
+  .dashboard-header {
+    min-height: 58px;
+    padding: 0 14px;
+  }
+
+  .dashboard-backdrop {
+    position: fixed;
+    z-index: 30;
+    inset: 0;
+    display: block;
+    border: 0;
+    background: rgb(43 45 52 / 36%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-sidebar {
+    transition: none;
+  }
+}

@@ -410,7 +410,7 @@ export function CorporateAccountPanel() {
       {notice && <p className="auth-message" role="status">{notice}</p>}
 
       {signedIn === false ? (
-        <p>Для управления компанией сначала <a href="/premium#account">войдите в личный кабинет</a>.</p>
+        <p>Для управления компанией сначала <a href="/auth">войдите в личный кабинет</a>.</p>
       ) : signedIn ? (
         <>
           <form className="corporate-form" onSubmit={createCompany}>

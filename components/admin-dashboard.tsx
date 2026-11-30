@@ -180,7 +180,12 @@ export function AdminDashboard() {
           <h1 className="mt-2 text-3xl font-semibold">Административная панель</h1>
           <p className="mt-2 text-zinc-600">Данные загружаются из административного API. Demo-значения не считаются выручкой.</p>
         </div>
-        <a className="rounded-full border border-zinc-300 px-5 py-3 text-sm font-medium hover:bg-zinc-50" href="/premium">На главную</a>
+        <div className="flex gap-3 flex-wrap">
+          <a className="rounded-full border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-50" href="/admin/users">Пользователи</a>
+          <a className="rounded-full border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-50" href="/admin/subscriptions">Подписки</a>
+          <a className="rounded-full border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-50" href="/admin/tariffs">Тарифы</a>
+          <a className="rounded-full border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-50" href="/premium">На сайт</a>
+        </div>
       </header>
 
       {error && <p className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800" role="alert">{error}</p>}
@@ -236,7 +241,7 @@ export function AdminDashboard() {
         <section className="rounded-2xl border border-zinc-200 bg-white p-6">
           <h2 className="text-xl font-semibold">Доступ администратора</h2>
           <p className="mt-2 text-zinc-600">Для просмотра панели войдите в аккаунт с глобальной ролью ADMIN.</p>
-          <a className="mt-4 inline-block text-blue-700 underline" href="/premium#account">Перейти ко входу</a>
+          <a className="mt-4 inline-block text-blue-700 underline" href="/auth">Перейти ко входу</a>
         </section>
       )}
     </main>

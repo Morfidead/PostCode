@@ -17,6 +17,13 @@ interface ApiErrorBody {
   data?: { user?: unknown };
 }
 
+class AuthRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+    this.name = "AuthRequestError";
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -49,11 +56,14 @@ async function sendApiRequest(url: string, init?: RequestInit): Promise<unknown>
   try {
     payload = await response.json();
   } catch {
-    throw new Error("Сервер вернул некорректный ответ.");
+    throw new AuthRequestError(response.status, "Сервер вернул некорректный ответ.");
   }
   if (!response.ok) {
     const body = isRecord(payload) ? payload as ApiErrorBody : null;
-    throw new Error(body?.error?.message ?? "Не удалось выполнить запрос.");
+    throw new AuthRequestError(
+      response.status,
+      body?.error?.message ?? "Не удалось выполнить запрос.",
+    );
   }
   return payload;
 }
@@ -82,16 +92,15 @@ export function AuthPanel({ onAuthChange }: AuthPanelProps) {
     const controller = new AbortController();
     async function loadCurrentUser() {
       try {
-        const response = await fetch("/api/auth/me", {
-          credentials: "same-origin",
+        const payload = await sendApiRequest("/api/auth/me", {
           signal: controller.signal,
         });
-        if (response.status === 401) {
+        setUser(userFromPayload(payload));
+      } catch (loadError) {
+        if (loadError instanceof AuthRequestError && loadError.status === 401) {
           setUser(null);
           return;
         }
-        setUser(userFromPayload(await response.json()));
-      } catch (loadError) {
         if (!controller.signal.aborted) {
           setError(loadError instanceof Error ? loadError.message : "Не удалось загрузить профиль.");
         }

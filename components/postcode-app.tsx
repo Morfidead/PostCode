@@ -23,11 +23,48 @@ const NAV_ITEMS = [
   { href: "#dashboard", label: "Админка" },
   { href: "#faq", label: "Вопросы" },
 ];
-const INITIAL_USAGE: BenefitUsage = {
-  shipments: 0,
-  parcels: 0,
-  additionalServices: 0,
+const INITIAL_USAGE_INPUTS: Record<keyof BenefitUsage, string> = {
+  shipments: "0",
+  parcels: "0",
+  additionalServices: "0",
 };
+const INITIAL_ASSUMPTION_INPUTS: Record<keyof ConditionalSavingsAssumptions, string> = {
+  shipmentKopecks: (DEFAULT_CONDITIONAL_SAVINGS.shipmentKopecks / 100).toFixed(2),
+  parcelKopecks: (DEFAULT_CONDITIONAL_SAVINGS.parcelKopecks / 100).toFixed(2),
+  additionalServiceKopecks: (DEFAULT_CONDITIONAL_SAVINGS.additionalServiceKopecks / 100).toFixed(2),
+};
+
+interface ParsedField<T> {
+  value: T;
+  error: string | null;
+}
+
+function parseUsageCount(raw: string, label: string): ParsedField<number> {
+  if (raw === "") return { value: 0, error: null };
+  if (!/^\d+$/.test(raw)) {
+    return { value: 0, error: `${label}: укажите целое число от 0 до 99.` };
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value > 99) {
+    return { value: 0, error: `${label}: укажите значение от 0 до 99.` };
+  }
+  return { value, error: null };
+}
+
+function parseRubles(raw: string, label: string): ParsedField<number> {
+  if (raw === "") return { value: 0, error: null };
+  const match = /^(?:(\d+)(?:\.(\d{0,2}))?|\.(\d{1,2}))$/.exec(raw);
+  if (!match) {
+    return { value: 0, error: `${label}: укажите сумму с точностью до копеек.` };
+  }
+  const rubles = BigInt(match[1] ?? "0");
+  const fractionalKopecks = match[3] ?? match[2] ?? "";
+  const kopecks = rubles * 100n + BigInt(fractionalKopecks.padEnd(2, "0") || "0");
+  if (kopecks > 100_000_000n) {
+    return { value: 0, error: `${label}: максимальная сумма — 1 000 000 ₽.` };
+  }
+  return { value: Number(kopecks), error: null };
+}
 
 function recordAnalyticsEvent(eventType: "SITE_VISIT" | "TARIFF_VIEW", page: "/" | "/premium") {
   void fetch("/api/analytics/events", {
@@ -67,15 +104,15 @@ function Money({ amount }: { amount: number }) {
   return <>{formatMoney(amount)}</>;
 }
 
-function safeKopecksForCalculation(value: string | null): number {
-  if (value === null || !/^\d+$/.test(value)) return 0;
+function safeKopecksForCalculation(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value)) return null;
   const amount = BigInt(value);
-  return amount <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(amount) : 0;
+  return amount <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(amount) : null;
 }
 
 export default function PostcodeApp() {
-  const [usage, setUsage] = useState(INITIAL_USAGE);
-  const [assumptions, setAssumptions] = useState(DEFAULT_CONDITIONAL_SAVINGS);
+  const [usageInputs, setUsageInputs] = useState(INITIAL_USAGE_INPUTS);
+  const [assumptionInputs, setAssumptionInputs] = useState(INITIAL_ASSUMPTION_INPUTS);
   const [employees, setEmployees] = useState(12);
   const [subscriptionStatus, setSubscriptionStatus] = useState<"inactive" | "pending" | "active" | "paused">("inactive");
   const [tariffPriceKopecks, setTariffPriceKopecks] = useState<string | null>(null);
@@ -96,47 +133,84 @@ export default function PostcodeApp() {
     observer.observe(accountSection);
     return () => observer.disconnect();
   }, []);
-  const subscriptionPriceKopecks = safeKopecksForCalculation(tariffPriceKopecks);
+  const subscriptionPriceKopecks = tariffPriceKopecks === null
+    ? null
+    : safeKopecksForCalculation(tariffPriceKopecks);
   const tariffPriceLabel = tariffPriceKopecks === null
     ? "Тариф уточняется"
     : formatMoneyString(tariffPriceKopecks);
+  const parsedInputs = useMemo(() => {
+    const shipments = parseUsageCount(usageInputs.shipments, "Отправления");
+    const parcels = parseUsageCount(usageInputs.parcels, "Полученные посылки");
+    const additionalServices = parseUsageCount(usageInputs.additionalServices, "Дополнительные услуги");
+    const shipmentKopecks = parseRubles(assumptionInputs.shipmentKopecks, "Отправление");
+    const parcelKopecks = parseRubles(assumptionInputs.parcelKopecks, "Полученная посылка");
+    const additionalServiceKopecks = parseRubles(assumptionInputs.additionalServiceKopecks, "Дополнительная услуга");
+    const errors = [
+      shipments.error,
+      parcels.error,
+      additionalServices.error,
+      shipmentKopecks.error,
+      parcelKopecks.error,
+      additionalServiceKopecks.error,
+    ].filter((error): error is string => error !== null);
+    return {
+      usage: {
+        shipments: shipments.value,
+        parcels: parcels.value,
+        additionalServices: additionalServices.value,
+      },
+      assumptions: {
+        shipmentKopecks: shipmentKopecks.value,
+        parcelKopecks: parcelKopecks.value,
+        additionalServiceKopecks: additionalServiceKopecks.value,
+      },
+      errors,
+      fieldErrors: {
+        shipments: shipments.error,
+        parcels: parcels.error,
+        additionalServices: additionalServices.error,
+        shipmentKopecks: shipmentKopecks.error,
+        parcelKopecks: parcelKopecks.error,
+        additionalServiceKopecks: additionalServiceKopecks.error,
+      },
+    };
+  }, [usageInputs, assumptionInputs]);
+  const usage = parsedInputs.usage;
+  const assumptions = parsedInputs.assumptions;
   const estimate = useMemo(
-    () => calculateSavings(usage, assumptions, subscriptionPriceKopecks),
-    [usage, assumptions, subscriptionPriceKopecks],
+    () => parsedInputs.errors.length === 0
+      ? calculateSavings(usage, subscriptionPriceKopecks, assumptions)
+      : null,
+    [parsedInputs, usage, assumptions, subscriptionPriceKopecks],
   );
   const teamUsage = useMemo(
-    () => calculateSavings({
-      shipments: usage.shipments * employees,
-      parcels: usage.parcels * employees,
-      additionalServices: usage.additionalServices * employees,
-    }, assumptions, subscriptionPriceKopecks),
-    [employees, usage, assumptions, subscriptionPriceKopecks],
+    () => parsedInputs.errors.length === 0
+      ? calculateSavings({
+        shipments: usage.shipments * employees,
+        parcels: usage.parcels * employees,
+        additionalServices: usage.additionalServices * employees,
+      }, subscriptionPriceKopecks, assumptions)
+      : null,
+    [employees, usage, assumptions, subscriptionPriceKopecks, parsedInputs],
   );
   const metrics = calculateBusinessMetrics(
     DEMO_USERS.registeredUsers + (subscriptionStatus === "inactive" ? 0 : 1),
     DEMO_USERS.payingUsers + (subscriptionStatus === "active" ? 1 : 0),
-    subscriptionPriceKopecks,
+    subscriptionPriceKopecks ?? 0,
   );
   const projections = [1_000, 10_000, 100_000].map((users) => ({
     users,
-    ...calculateBusinessMetrics(users, Math.round(users * DEMO_USERS.conversionRate), subscriptionPriceKopecks),
+    ...calculateBusinessMetrics(users, Math.round(users * DEMO_USERS.conversionRate), subscriptionPriceKopecks ?? 0),
   }));
   const maxRevenue = Math.max(...projections.map((item) => item.monthlyRevenueKopecks));
 
   function updateUsage(key: keyof BenefitUsage, raw: string) {
-    const value = Number(raw);
-    if (Number.isFinite(value)) {
-      setUsage((current) => ({ ...current, [key]: Math.min(99, Math.max(0, Math.floor(value))) }));
-    }
+    setUsageInputs((current) => ({ ...current, [key]: raw }));
   }
 
   function updateAssumption(key: keyof ConditionalSavingsAssumptions, raw: string) {
-    const rubles = Number(raw);
-    if (!Number.isFinite(rubles)) return;
-    setAssumptions((current) => ({
-      ...current,
-      [key]: Math.min(100_000_000, Math.max(0, Math.round(rubles * 100))),
-    }));
+    setAssumptionInputs((current) => ({ ...current, [key]: raw }));
   }
 
   async function submitBusinessLead(event: FormEvent<HTMLFormElement>) {
@@ -275,32 +349,32 @@ export default function PostcodeApp() {
             <div className="calculator-card">
               <div className="calc-heading"><div><small>ВАША ОЦЕНКА</small><h3>Обычный месяц</h3></div><span className="demo-pill">✳ ДЕМО-КАЛЬКУЛЯТОР</span></div>
               <div className="calc-inputs">
-                <label><span><i className="input-icon blue">↗</i>Отправляю посылки</span><span className="input-value"><input type="number" min="0" max="99" aria-label="Количество отправлений в месяц" value={usage.shipments} onChange={(event) => updateUsage("shipments", event.target.value)} /><small>в месяц</small></span></label>
-                <label><span><i className="input-icon sand">▣</i>Получаю посылки</span><span className="input-value"><input type="number" min="0" max="99" aria-label="Количество получаемых посылок в месяц" value={usage.parcels} onChange={(event) => updateUsage("parcels", event.target.value)} /><small>в месяц</small></span></label>
-                <label><span><i className="input-icon coral">✳</i>Дополнительные услуги</span><span className="input-value"><input type="number" min="0" max="99" aria-label="Частота дополнительных услуг в месяц" value={usage.additionalServices} onChange={(event) => updateUsage("additionalServices", event.target.value)} /><small>раз в месяц</small></span></label>
+                <label><span><i className="input-icon blue">↗</i>Отправляю посылки</span><span className="input-value"><input type="number" min="0" max="99" step="1" aria-invalid={parsedInputs.fieldErrors.shipments !== null} aria-label="Количество отправлений в месяц" value={usageInputs.shipments} onInput={(event) => updateUsage("shipments", event.currentTarget.value)} /><small>в месяц</small></span></label>
+                <label><span><i className="input-icon sand">▣</i>Получаю посылки</span><span className="input-value"><input type="number" min="0" max="99" step="1" aria-invalid={parsedInputs.fieldErrors.parcels !== null} aria-label="Количество получаемых посылок в месяц" value={usageInputs.parcels} onInput={(event) => updateUsage("parcels", event.currentTarget.value)} /><small>в месяц</small></span></label>
+                <label><span><i className="input-icon coral">✳</i>Дополнительные услуги</span><span className="input-value"><input type="number" min="0" max="99" step="1" aria-invalid={parsedInputs.fieldErrors.additionalServices !== null} aria-label="Частота дополнительных услуг в месяц" value={usageInputs.additionalServices} onInput={(event) => updateUsage("additionalServices", event.currentTarget.value)} /><small>раз в месяц</small></span></label>
               </div>
               <details className="assumptions-panel">
                 <summary>Добавить условные суммы выгоды</summary>
                 <p>Подтверждённых денежных ставок в материалах нет. Эти значения задаёте вы для сценария; по умолчанию они нулевые.</p>
                 <label>На одно отправление, ₽
-                  <input aria-label="Условная выгода на одно отправление в рублях" min="0" max="1000000" step="0.01" type="number" value={(assumptions.shipmentKopecks / 100).toFixed(2)} onChange={(event) => updateAssumption("shipmentKopecks", event.target.value)} />
+                  <input aria-label="Условная выгода на одно отправление в рублях" aria-invalid={parsedInputs.fieldErrors.shipmentKopecks !== null} min="0" max="1000000" step="0.01" type="number" value={assumptionInputs.shipmentKopecks} onInput={(event) => updateAssumption("shipmentKopecks", event.currentTarget.value)} />
                 </label>
                 <label>На одну полученную посылку, ₽
-                  <input aria-label="Условная выгода на одну полученную посылку в рублях" min="0" max="1000000" step="0.01" type="number" value={(assumptions.parcelKopecks / 100).toFixed(2)} onChange={(event) => updateAssumption("parcelKopecks", event.target.value)} />
+                  <input aria-label="Условная выгода на одну полученную посылку в рублях" aria-invalid={parsedInputs.fieldErrors.parcelKopecks !== null} min="0" max="1000000" step="0.01" type="number" value={assumptionInputs.parcelKopecks} onInput={(event) => updateAssumption("parcelKopecks", event.currentTarget.value)} />
                 </label>
                 <label>На одну дополнительную услугу, ₽
-                  <input aria-label="Условная выгода на одну дополнительную услугу в рублях" min="0" max="1000000" step="0.01" type="number" value={(assumptions.additionalServiceKopecks / 100).toFixed(2)} onChange={(event) => updateAssumption("additionalServiceKopecks", event.target.value)} />
+                  <input aria-label="Условная выгода на одну дополнительную услугу в рублях" aria-invalid={parsedInputs.fieldErrors.additionalServiceKopecks !== null} min="0" max="1000000" step="0.01" type="number" value={assumptionInputs.additionalServiceKopecks} onInput={(event) => updateAssumption("additionalServiceKopecks", event.currentTarget.value)} />
                 </label>
               </details>
               <div className="estimate">
                 <div className="confirmed-estimate"><span>Подтверждённая денежная экономия</span><b>нет опубликованных ставок</b></div>
-                <div><span>Условная экономия по вашим ставкам</span><b><Money amount={estimate.grossSavingsKopecks} /></b></div>
-                <div className="muted"><span>Подписка</span><span>− <Money amount={estimate.subscriptionCostKopecks} /></span></div>
-                <div className="estimate-total"><span>Условный результат в месяц</span><strong className={estimate.netMonthlyKopecks >= 0 ? "positive" : "negative"}><Money amount={estimate.netMonthlyKopecks} /></strong></div>
-                <div className="annual"><span>Условный результат за год</span><b className={estimate.netAnnualKopecks >= 0 ? "positive" : "negative"}><Money amount={estimate.netAnnualKopecks} /></b></div>
+                <div><span>Условная экономия по вашим ставкам</span><b>{estimate ? <Money amount={estimate.grossSavingsKopecks} /> : "—"}</b></div>
+                <div className="muted"><span>Подписка</span><span>{subscriptionPriceKopecks === null ? "тариф уточняется" : <>− <Money amount={subscriptionPriceKopecks} /></>}</span></div>
+                <div className="estimate-total"><span>Условный результат в месяц</span><strong className={estimate?.netMonthlyKopecks === null || !estimate ? "" : estimate.netMonthlyKopecks >= 0 ? "positive" : "negative"}>{estimate?.netMonthlyKopecks === null || !estimate ? "—" : <Money amount={estimate.netMonthlyKopecks} />}</strong></div>
+                <div className="annual"><span>Условный результат за год</span><b className={estimate?.netAnnualKopecks === null || !estimate ? "" : estimate.netAnnualKopecks >= 0 ? "positive" : "negative"}>{estimate?.netAnnualKopecks === null || !estimate ? "—" : <Money amount={estimate.netAnnualKopecks} />}</b></div>
               </div>
-              <div className="break-even"><span>◷ &nbsp;Условная точка безубыточности</span><b>{estimate.breakEvenActions === null ? "укажите ставки сценария" : `${estimate.breakEvenActions} действий в месяц`}</b></div>
-              <small className="calc-disclaimer">Сценарная оценка не является реальным тарифом, скидкой или обещанием экономии.</small>
+              <div className="break-even"><span>◷ &nbsp;Условная точка безубыточности</span><b>{!estimate ? "исправьте значения полей" : estimate.breakEvenActions === null ? subscriptionPriceKopecks === null ? "тариф уточняется" : "укажите ненулевые ставки" : `${estimate.breakEvenActions} действий в месяц`}</b></div>
+              <small className="calc-disclaimer" role={parsedInputs.errors.length > 0 ? "alert" : undefined}>{parsedInputs.errors[0] ?? "Сценарная оценка не является реальным тарифом, скидкой или обещанием экономии."}</small>
             </div>
           </div>
         </section>
@@ -341,11 +415,11 @@ export default function PostcodeApp() {
               </div>
               <p className="business-input-note">Частота услуг на сотрудника берётся из введённых выше значений калькулятора.</p>
               <div className="limits">
-                <div><span>Отправлений по сценарию</span><b>{usage.shipments * employees} / месяц</b></div>
-                <div><span>Получений по сценарию</span><b>{usage.parcels * employees} / месяц</b></div>
-                <div><span>Доп. услуг по сценарию</span><b>{usage.additionalServices * employees} / месяц</b></div>
+                <div><span>Отправлений по сценарию</span><b>{parsedInputs.errors.length === 0 ? `${usage.shipments * employees} / месяц` : "—"}</b></div>
+                <div><span>Получений по сценарию</span><b>{parsedInputs.errors.length === 0 ? `${usage.parcels * employees} / месяц` : "—"}</b></div>
+                <div><span>Доп. услуг по сценарию</span><b>{parsedInputs.errors.length === 0 ? `${usage.additionalServices * employees} / месяц` : "—"}</b></div>
               </div>
-              <div className="team-savings"><span>Условная экономия до тарифа</span><b><Money amount={teamUsage.grossSavingsKopecks} /> <small>/ месяц</small></b><small>Рассчитано только по вашим суммам сценария.</small></div>
+              <div className="team-savings"><span>Условная экономия до тарифа</span><b>{teamUsage ? <><Money amount={teamUsage.grossSavingsKopecks} /> <small>/ месяц</small></> : "—"}</b><small>Рассчитано только по вашим суммам сценария.</small></div>
               <div className="business-total">Чистая выгода <b>не рассчитывается без B2B-цены</b></div>
               <hr />
               <h3>Запросить корпоративные условия</h3>

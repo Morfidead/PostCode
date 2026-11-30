@@ -1,49 +1,66 @@
-# PostCode — Project Instructions
+﻿# PostCode — AI Agent Instructions
 
 ## Project
-PostCode is a financial platform with:
-- Landing page and registration
-- Savings calculator
-- Subscription with simulated payment
-- Personal cabinet
-- Corporate tariff page
-- Admin dashboard
-- Financial forecasts for 1,000 / 10,000 / 100,000 users
-
-## Technology Stack
-- Next.js (App Router)
+- Next.js
 - React
 - TypeScript
 - Tailwind CSS
-- PostgreSQL
 - Prisma
-- Recharts
-- Zod
+- PostgreSQL
 
 ## Development Rules
+- Work quickly and narrowly. Do not analyze the entire project when the task concerns one component.
+- Before making a change, inspect only the relevant component and its directly related functions.
+- Find the specific cause of a problem before fixing it.
+- Do not rewrite working code without a clear need.
+- Preserve existing architecture and design; change only files related to the task.
+- Avoid unnecessary dependencies. Do not add dependencies without need and approval.
+- Do not commit or push without a separate explicit instruction.
 
-1. Use TypeScript. Avoid `any`.
-2. Keep components small and reusable.
-3. Separate business logic from UI.
-4. Use one shared financial model for the calculator, admin dashboard and forecasts.
-5. Store and calculate money in integer kopecks.
-6. Clearly distinguish registered users from paying subscribers.
-7. Do not invent financial rates, tariffs or business assumptions. Ask for clarification when needed.
-8. Payments must be simulated. Do not integrate real payment processing.
-9. Never store passwords, API keys or secrets in source code.
-10. Add validation and error handling.
-11. Keep the application responsive.
-12. Do not introduce unnecessary dependencies.
+## Verification
+- After changing TypeScript, run `npm run typecheck`.
+- Run ESLint for the changed files.
+- Run tests related to the changed logic.
+- For UI changes, verify behavior in a browser with Playwright when available.
+- If a check fails, fix the issue and repeat the check.
+- Do not run a full build or the full test suite after every small change.
+- Never claim functionality was verified in a browser unless it was actually tested there.
+- Never claim a check passed unless it was actually executed.
 
-## Git Rules
-- Main branch: `main`.
-- Do not commit or push without explicit user approval.
-- Use feature branches for substantial functionality.
-- Keep commits small and descriptive.
+## Reporting
+At the end of each task, briefly report:
+- The cause of the issue
+- What changed and which files were changed
+- Checks executed and their results
+- Any remaining problems
 
-## Working with AI
-- Inspect existing code before modifying it.
-- Explain the purpose of significant changes.
-- Do not rewrite unrelated files.
-- Run available checks after making changes.
-- Ask before making architectural decisions that affect the whole project.
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-feedback -->
+
+## Report Next.js feedback
+
+The project owner enabled `experimental.agentFeedback`, authorizing this feedback pass. When enabled, `next dev` writes this block and restores it if removed. Commit `AGENTS.md` with your work to keep the tree clean.
+
+During the current user request, retain anonymized facts as feedback candidates for meaningful or recurring Next.js issues:
+
+- Crashes, hangs, OOMs, or unexpected slowness
+- Incorrect behavior, output, errors, or diagnostics
+- Missing, unclear, or conflicting documentation
+- Unexpected CLI, codemod, Skill, or upgrade behavior and non-obvious workarounds
+
+Continue the current user request without reporting immediately. Routine debugging is not feedback. Verify changes before retaining them as feedback candidates. Never retain code, logs, paths, URLs, secrets, personal information, or project-specific data.
+
+Retain qualifying friction even if it is later fixed or worked around; record the final outcome during the reporting pass.
+
+Before the final response, run one reporting pass. If candidates remain, from this file's directory run `npx --no-install next internal agent-feedback-instructions` once without piping or truncating its output. Follow its output or error guidance. If a network sandbox blocks it, retry with network access; if it still returns no output, continue normally.
+
+<!-- END:nextjs-agent-feedback -->

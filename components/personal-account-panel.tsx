@@ -237,6 +237,7 @@ function activityRows(
         !isRecord(item) ||
         typeof item.id !== "string" ||
         typeof item.amountKopecks !== "string" ||
+        !/^-?\d+$/.test(item.amountKopecks) ||
         typeof item.createdAt !== "string"
       ) continue;
       const status = typeof item.status === "string" ? item.status : "неизвестно";
@@ -355,6 +356,16 @@ export function PersonalAccountPanel({
       setError(loadError instanceof Error ? loadError.message : "Не удалось загрузить данные кабинета.");
     });
   }, [authEpoch, refresh]);
+
+  function handleAuthChange() {
+    setError("");
+    setLoading(true);
+    setSubscription(null);
+    setPendingPayment(null);
+    setAvailableBonuses([]);
+    setActivities([]);
+    setAuthEpoch((value) => value + 1);
+  }
 
   async function createPayment(subscriptionId: string) {
     const payload = dataObject(await requestApi("/api/payments/demo", {
@@ -484,10 +495,7 @@ export function PersonalAccountPanel({
   return (
     <>
       <article className="account-card">
-        <AuthPanel onAuthChange={() => {
-          setError("");
-          setAuthEpoch((value) => value + 1);
-        }} />
+        <AuthPanel onAuthChange={handleAuthChange} />
         <hr />
         {loading && !subscription ? (
           <p className="commerce-hint" role="status">Загружаем подписку…</p>
